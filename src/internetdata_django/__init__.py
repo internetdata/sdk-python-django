@@ -44,7 +44,7 @@ __all__ = [
     "xff_ip_selector",
 ]
 
-__version__ = "1.1.3"
+__version__ = "1.1.4"
 
 View = TypeVar("View", bound=Callable[..., Any])
 

@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.1.4 - 2026-11-29
+
+### Features
+
+- Require internetdata 2.24.0: a lookup answer without company and abuse reads ([`c286ab3`](https://github.com/internetdata/sdk-python-django/commit/c286ab32e1585d26afc83eb870873594d5a82856))
+
 ## 1.1.3 - 2026-11-28
 
 ### Features
