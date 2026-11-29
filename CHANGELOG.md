@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.0 - 2026-11-29
+
+### Breaking changes
+
+- Require internetdata 3.0.0: a capped answer fails the lookup, logged once a minute ([`3d599e2`](https://github.com/internetdata/sdk-python-django/commit/3d599e269ed11fd4ddeb2008c43e725545fa98ca))
+
 ## 1.1.4 - 2026-11-29
 
 ### Features
