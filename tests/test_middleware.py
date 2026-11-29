@@ -8,6 +8,7 @@ a public address, through a selector.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 from typing import Any
@@ -722,3 +723,56 @@ def test_a_condition_on_the_bot_flag_refuses_a_bot_from_a_public_peer(
     assert sent == [bot["ip"], PUBLIC_IP]
     warned = [r for r in caplog.records if "names is_bot" in r.getMessage()]
     assert bool(warned) is not paid, "only an answer without the flag is a plan gap"
+
+
+# A capped answer is a failed lookup to the middleware: the request goes on with nothing
+# attached unless it fails closed, and one error naming quota_exceeded is logged.
+CAPPED = MIDDLEWARE["capped"]
+
+
+def test_a_capped_lookup_lets_the_request_through_with_nothing_attached() -> None:
+    assert CAPPED["expect"]["attached"] is False and CAPPED["expect"]["failOpen"] == "next"
+    client = serving(CAPPED["body"])
+
+    status, body = get(
+        call(client=client, ip_selector=fixed_ip, block_condition={"is_vpn": True})
+    )
+
+    assert status == 200
+    assert body["error"] == "CappedAnswerError"
+    assert body["country"] is None, "the capped answer is the error's, never attached"
+    assert client.asked == [PUBLIC_IP]
+
+
+def test_a_capped_lookup_is_refused_when_the_middleware_fails_closed() -> None:
+    assert CAPPED["expect"]["failClosed"] == "refuse"
+    status, _ = get(
+        call(
+            client=serving(CAPPED["body"]),
+            ip_selector=fixed_ip,
+            block_condition={"is_vpn": True},
+            fail_closed=True,
+        )
+    )
+    assert status == 403
+
+
+def test_a_capped_lookup_logs_one_error_naming_quota_exceeded_however_many_requests(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log = CAPPED["expect"]["log"]
+    visitor = call(client=serving(CAPPED["body"]), ip_selector=fixed_ip)
+
+    with caplog.at_level(logging.DEBUG, logger="internetdata"):
+        for _ in range(6):
+            assert visitor.get("/").status_code == 200
+
+    logged = [r for r in caplog.records if r.levelno >= getattr(logging, log["level"].upper())]
+    assert len(logged) == 1 and log["names"] in logged[0].getMessage()
+
+
+def test_block_if_passes_a_capped_lookup_unless_it_fails_closed() -> None:
+    visitor = call(client=serving(CAPPED["body"]), ip_selector=fixed_ip)
+
+    assert visitor.get("/guarded").status_code == 200
+    assert visitor.get("/guarded-closed").status_code == 403
