@@ -47,9 +47,9 @@ CORPUS = json.loads(
     (pathlib.Path(__file__).parent.parent / "testdata/testdata.json").read_text()
 )
 MIDDLEWARE = CORPUS["middleware"]
-# Served answers from the lookup corpus: Unlimited's, and a paid plan's.
+# Served answers from the lookup corpus: the free plan's, and a paid plan's.
 ANSWERS: dict[str, dict[str, Any]] = {case["name"]: case["body"] for case in CORPUS["lookup"]}
-UNLIMITED = ANSWERS["unlimited-answer"]
+FREE = ANSWERS["free-answer"]
 PAID = ANSWERS["paid-full-shape"]
 PUBLIC_IP = PAID["ip"]
 EMBARGO = {"location": {"country": ["DE", "AT"]}}
@@ -146,19 +146,19 @@ def fixed_ip(_request: Any) -> str:
 
 
 def test_enriches_the_request_and_leaves_the_decision_to_the_app() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     status, body = get(call(client=client, ip_selector=fixed_ip))
     assert status == 200
     assert body["attached"] is True
     assert body["country"] == "AT"
-    assert body["is_vpn"] is None, "Unlimited leaves is_vpn out, and absent is not false"
+    assert body["is_vpn"] is None, "The free plan leaves is_vpn out, and absent is not false"
     assert body["ip"] == PUBLIC_IP
     assert client.asked == [PUBLIC_IP]
 
 
 def test_blocks_on_a_country_and_passes_another_country() -> None:
     status, body = get(
-        call(client=serving(UNLIMITED), ip_selector=fixed_ip, block_condition=EMBARGO)
+        call(client=serving(FREE), ip_selector=fixed_ip, block_condition=EMBARGO)
     )
     assert status == 403
     assert body == {"error": "access denied"}
@@ -166,7 +166,7 @@ def test_blocks_on_a_country_and_passes_another_country() -> None:
 
     status, _ = get(
         call(
-            client=serving(UNLIMITED),
+            client=serving(FREE),
             ip_selector=fixed_ip,
             block_condition={"location": {"country": "DE"}},
         )
@@ -187,13 +187,13 @@ def test_blocks_on_a_network_type_and_on_anonymity() -> None:
     warnings: list[str] = []
     status, _ = get(
         call(
-            client=serving(UNLIMITED),
+            client=serving(FREE),
             ip_selector=fixed_ip,
             block_condition={"asn": {"type": "hosting"}},
             on_warn=warnings.append,
         )
     )
-    assert status == 200, "an Unlimited answer carries no type, so the term never matches"
+    assert status == 200, "a free answer carries no type, so the term never matches"
     assert len(warnings) == 1 and warnings[0].startswith("block_condition names asn.type,")
 
     status, _ = get(
@@ -204,6 +204,33 @@ def test_blocks_on_a_network_type_and_on_anonymity() -> None:
         )
     )
     assert status == 403
+
+
+@pytest.mark.parametrize(
+    ("name", "condition"),
+    [
+        ("company", {"company": {"type": "hosting"}}),
+        ("abuse", {"abuse": {"email": "abuse@m247.ro"}}),
+    ],
+)
+def test_a_condition_inside_company_or_abuse_reads_what_the_answer_carried(
+    name: str, condition: dict[str, Any]
+) -> None:
+    assert name not in FREE, "a free answer carries neither"
+    warnings: list[str] = []
+    status, _ = get(
+        call(
+            client=serving(FREE),
+            ip_selector=fixed_ip,
+            block_condition=condition,
+            on_warn=warnings.append,
+        )
+    )
+    assert status == 200, "the free answer reads empty, so the term never matches"
+    assert len(warnings) == 1 and warnings[0].startswith(f"block_condition names {name},")
+
+    status, _ = get(call(client=serving(PAID), ip_selector=fixed_ip, block_condition=condition))
+    assert status == 403, "a paid answer carries the object, so the term matches it"
 
 
 def test_a_condition_reaches_the_evidence_fields() -> None:
@@ -229,7 +256,7 @@ def test_a_condition_reaches_the_evidence_fields() -> None:
 def test_on_blocked_replaces_the_refusal() -> None:
     status, body = get(
         call(
-            client=serving(UNLIMITED),
+            client=serving(FREE),
             ip_selector=fixed_ip,
             block_condition=EMBARGO,
             on_blocked=lambda request, found: JsonResponse(
@@ -242,7 +269,7 @@ def test_on_blocked_replaces_the_refusal() -> None:
 
 
 def test_skip_leaves_the_request_untouched() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     status, body = get(
         call(
             client=client,
@@ -275,12 +302,12 @@ def test_a_failing_lookup_lets_the_visitor_through() -> None:
 # The test that matters. Every other assertion here would pass whether or not the
 # selector is right, because a direct connection has nothing to confuse.
 def test_a_forged_x_forwarded_for_is_ignored_by_default() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     _, body = get(call({"X-Forwarded-For": PUBLIC_IP}, client=client))
     assert body["ip"] == "127.0.0.1", "REMOTE_ADDR is the socket peer; the header is a forgery"
     assert client.asked == [], "and a bogon is answered locally, so nothing was asked"
 
-    explicit = serving(UNLIMITED)
+    explicit = serving(FREE)
     _, body = get(
         call({"X-Forwarded-For": PUBLIC_IP}, client=explicit, ip_selector=xff_ip_selector())
     )
@@ -289,7 +316,7 @@ def test_a_forged_x_forwarded_for_is_ignored_by_default() -> None:
 
 
 def test_a_header_selector_reads_the_edge_that_writes_it() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     _, body = get(
         call(
             {"CF-Connecting-IP": "45.83.91.9"},
@@ -302,7 +329,7 @@ def test_a_header_selector_reads_the_edge_that_writes_it() -> None:
 
 
 def test_depth_counts_trusted_hops_from_the_right() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     get(
         call(
             {"X-Forwarded-For": f"{PUBLIC_IP}, 70.41.3.18, 150.172.238.178"},
@@ -314,7 +341,7 @@ def test_depth_counts_trusted_hops_from_the_right() -> None:
 
 
 def test_a_private_client_address_is_answered_locally_and_never_blocks() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     status, body = get(
         call(
             client=client,
@@ -354,7 +381,7 @@ def test_corpus_conditions(case: dict[str, Any]) -> None:
 
 
 def test_block_if_refuses_only_the_view_it_decorates() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     browser = call(client=client, ip_selector=fixed_ip)
     status, body = get(browser, "/guarded")
     assert status == 403
@@ -366,30 +393,30 @@ def test_block_if_refuses_only_the_view_it_decorates() -> None:
         "one lookup per request, none by the decorator"
     )
 
-    elsewhere = serving({**UNLIMITED, "location": {**UNLIMITED["location"], "country": "FR"}})
+    elsewhere = serving({**FREE, "location": {**FREE["location"], "country": "FR"}})
     status, body = get(call(client=elsewhere, ip_selector=fixed_ip), "/guarded")
     assert status == 200
     assert body["attached"] is True
 
 
 def test_block_if_guards_an_async_view() -> None:
-    status, body = get(call(client=serving(UNLIMITED), ip_selector=fixed_ip), "/guarded-async")
+    status, body = get(call(client=serving(FREE), ip_selector=fixed_ip), "/guarded-async")
     assert status == 403
     assert body == {"error": "access denied"}
 
-    elsewhere = serving({**UNLIMITED, "location": {**UNLIMITED["location"], "country": "FR"}})
+    elsewhere = serving({**FREE, "location": {**FREE["location"], "country": "FR"}})
     status, _ = get(call(client=elsewhere, ip_selector=fixed_ip), "/guarded-async")
     assert status == 200
 
 
 def test_block_if_on_blocked_replaces_the_refusal() -> None:
-    status, body = get(call(client=serving(UNLIMITED), ip_selector=fixed_ip), "/guarded-custom")
+    status, body = get(call(client=serving(FREE), ip_selector=fixed_ip), "/guarded-custom")
     assert status == 451
     assert body == {"why": "AT"}
 
 
 def test_block_if_lets_a_skipped_request_through() -> None:
-    client = serving(UNLIMITED)
+    client = serving(FREE)
     status, body = get(
         call(client=client, ip_selector=fixed_ip, skip=lambda request: True), "/guarded"
     )
@@ -427,7 +454,7 @@ def test_block_if_warns_once_naming_the_view() -> None:
     def city(request: Any) -> JsonResponse:
         return view(request)
 
-    settings.INTERNETDATA = {"client": serving(UNLIMITED), "ip_selector": fixed_ip}
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
     for _ in range(2):
         request = RequestFactory().get("/")
         InternetDataMiddleware(city)(request)
@@ -489,8 +516,8 @@ def api_answering(
 ) -> list[str | None]:
     """The API's host, answering every lookup as a match for ``{"is_hosting": True}``, with
     the address's operator ``vouched`` for or not, and, for a sent agent, with the verdict
-    ``verdicts`` holds for it, ``verdict`` for any other (None: no verdict, as Unlimited
-    answers). Returns the ``user_agent`` each lookup sent."""
+    ``verdicts`` holds for it, ``verdict`` for any other (None: no verdict, as a free
+    answer has). Returns the ``user_agent`` each lookup sent."""
     sent: list[str | None] = []
 
     def handle(_transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
@@ -640,7 +667,7 @@ def test_the_readme_middleware_sends_its_key_for_a_public_peer(
         if request.url.host != "api.internetdata.io":
             raise httpx.ConnectError("only the API's host answers here", request=request)
         sent.append((request.url.path, request.headers.get("Authorization")))
-        return httpx.Response(200, json={**UNLIMITED, "ip": PUBLIC_IP})
+        return httpx.Response(200, json={**FREE, "ip": PUBLIC_IP})
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     if key is None:
@@ -662,8 +689,8 @@ def test_the_readme_middleware_sends_its_key_for_a_public_peer(
 
 # The bot flag is a paid answer's: the README's middleware with a condition on it, served a PUBLIC
 # peer, refuses a crawler's address and lets a person's through with no warning, and warns once
-# that an Unlimited answer, which lacks the flag, can never match.
-@pytest.mark.parametrize("paid", [True, False], ids=["a paid answer", "an Unlimited answer"])
+# that a free answer, which lacks the flag, can never match.
+@pytest.mark.parametrize("paid", [True, False], ids=["a paid answer", "a free answer"])
 def test_a_condition_on_the_bot_flag_refuses_a_bot_from_a_public_peer(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, paid: bool
 ) -> None:
@@ -671,7 +698,7 @@ def test_a_condition_on_the_bot_flag_refuses_a_bot_from_a_public_peer(
     served = (
         {bot["ip"]: bot, PUBLIC_IP: PAID}
         if paid
-        else {ip: {**UNLIMITED, "ip": ip} for ip in (bot["ip"], PUBLIC_IP)}
+        else {ip: {**FREE, "ip": ip} for ip in (bot["ip"], PUBLIC_IP)}
     )
     sent: list[str] = []
 
