@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.1 - 2026-12-03
+
+### Features
+
+- Require internetdata 3.1.0: reverse_ip, reverse_asn, reverse_ns, reverse_mx and a domain's company ([`369931c`](https://github.com/internetdata/sdk-python-django/commit/369931cf6593fc6a946d72ace2e6b07b66a45b1a))
+
 ## 2.0.0 - 2026-11-29
 
 ### Breaking changes
