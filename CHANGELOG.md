@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.2 - 2026-12-05
+
+### Features
+
+- Require internetdata 3.2.0: is_ispproxy and ispproxy ([`6909de2`](https://github.com/internetdata/sdk-python-django/commit/6909de2b094e9f9a381233eb78fb38a4f551d543))
+
+### Fixes
+
+- Docs: a free key answers the basics on its quota ([`14e9a3f`](https://github.com/internetdata/sdk-python-django/commit/14e9a3fabf5023bd8e3ee6e5ee5ce295ddbe31fb))
+
 ## 2.0.1 - 2026-12-03
 
 ### Features
