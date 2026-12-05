@@ -11,7 +11,10 @@ import json
 import logging
 import os
 import pathlib
+import socket
+import threading
 from typing import Any
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import django
 import httpx
@@ -30,6 +33,7 @@ settings.configure(
 django.setup()
 
 from django.core.exceptions import ImproperlyConfigured
+from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, JsonResponse
 from django.test import Client, RequestFactory
 from django.urls import path
@@ -314,6 +318,38 @@ def test_a_forged_x_forwarded_for_is_ignored_by_default() -> None:
     )
     assert body["ip"] == PUBLIC_IP
     assert explicit.asked == [PUBLIC_IP]
+
+
+class _Quiet(WSGIRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+# RFC 9110 section 5.3: two `X-Forwarded-For` lines are one list. The test client builds an
+# environ with one key per header, so it cannot send two lines; a WSGI server is what joins
+# them, and this serves the request to a real one over a socket. The address is PUBLIC, since
+# a bogon is answered locally and the lookup would never reach the stub.
+def test_a_repeated_x_forwarded_for_is_one_list_counted_from_the_right() -> None:
+    client = serving(FREE)
+    settings.INTERNETDATA = {"client": client, "ip_selector": xff_ip_selector(1)}
+    server = make_server("127.0.0.1", 0, get_wsgi_application(), handler_class=_Quiet)
+    thread = threading.Thread(target=server.handle_request)
+    thread.start()
+    try:
+        with socket.create_connection(server.server_address[:2], timeout=10) as sock:
+            sock.sendall(
+                b"GET / HTTP/1.1\r\nHost: localhost\r\n"
+                b"X-Forwarded-For: 6.6.6.6\r\nX-Forwarded-For: 8.8.4.4\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            served = b""
+            while chunk := sock.recv(65536):
+                served += chunk
+    finally:
+        thread.join(10)
+        server.server_close()
+    assert served.startswith((b"HTTP/1.0 200", b"HTTP/1.1 200")), served[:80]
+    assert client.asked == ["8.8.4.4"], "the rightmost hop is the second line's"
 
 
 def test_a_header_selector_reads_the_edge_that_writes_it() -> None:
