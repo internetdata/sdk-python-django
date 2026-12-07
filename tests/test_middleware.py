@@ -119,14 +119,16 @@ urlpatterns = [
 ]
 
 
-def serving(body: dict[str, Any], *, status: int = 200) -> InternetData:
+def serving(
+    body: dict[str, Any], *, status: int = 200, headers: dict[str, str] | None = None
+) -> InternetData:
     """A client whose every answer is ``body`` for the address asked about, recording
     those addresses."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         ip = request.url.path.lstrip("/")
         asked.append(ip)
-        return httpx.Response(status, json={**body, "ip": ip})
+        return httpx.Response(status, json={**body, "ip": ip}, headers=headers)
 
     asked: list[str] = []
     client = InternetData(cache=False, retries=0, transport=httpx.MockTransport(handle))
@@ -809,6 +811,87 @@ def test_a_capped_lookup_logs_one_error_naming_quota_exceeded_however_many_reque
 
 def test_block_if_passes_a_capped_lookup_unless_it_fails_closed() -> None:
     visitor = call(client=serving(CAPPED["body"]), ip_selector=fixed_ip)
+
+    assert visitor.get("/guarded").status_code == 200
+    assert visitor.get("/guarded-closed").status_code == 403
+
+
+# A key past its quota is refused with a 429 quota_exceeded and no answer (corpus
+# `middleware.quotaSpent`): the same failed lookup as the capped answer above, which the same
+# line reports.
+SPENT = MIDDLEWARE["quotaSpent"]
+
+
+def spent() -> InternetData:
+    return serving(SPENT["body"], status=SPENT["status"], headers=SPENT["headers"])
+
+
+def test_a_spent_quota_lets_the_request_through_with_nothing_attached() -> None:
+    assert SPENT["expect"]["failOpen"] == {"passes": True, "attached": False}
+    client = spent()
+
+    status, body = get(
+        call(client=client, ip_selector=fixed_ip, block_condition=SPENT["condition"])
+    )
+
+    assert status == 200
+    assert body["error"] == "InternetDataError"
+    assert body["country"] is None, "no answer is attached"
+    assert client.asked == [PUBLIC_IP]
+
+
+def test_a_spent_quota_is_refused_when_the_adapter_fails_closed() -> None:
+    assert SPENT["expect"]["failClosed"]["passes"] is False
+    status, _ = get(
+        call(
+            client=spent(),
+            ip_selector=fixed_ip,
+            block_condition=SPENT["condition"],
+            fail_closed=True,
+        )
+    )
+    assert status == 403
+
+
+def test_a_spent_quota_logs_one_error_naming_quota_exceeded_however_many_requests(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log = SPENT["expect"]["log"]
+    visitor = call(client=spent(), ip_selector=fixed_ip)
+
+    with caplog.at_level(logging.DEBUG, logger="internetdata"):
+        for _ in range(6):
+            assert visitor.get("/").status_code == 200
+
+    logged = [
+        r
+        for r in caplog.records
+        if r.name == "internetdata" and r.levelno >= getattr(logging, log["level"].upper())
+    ]
+    assert len(logged) == 1 and log["names"] in logged[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [(500, {}), (401, {}), (403, {}), (400, {}), (429, {"Retry-After": "7"})],
+)
+def test_a_failure_that_is_not_a_spent_quota_logs_no_error(
+    caplog: pytest.LogCaptureFixture, status: int, headers: dict[str, str]
+) -> None:
+    visitor = call(
+        client=serving({"error": "no"}, status=status, headers=headers),
+        ip_selector=fixed_ip,
+        block_condition={"is_vpn": True},
+    )
+    with caplog.at_level(logging.DEBUG, logger="internetdata"):
+        got, body = get(visitor)
+
+    assert got == 200 and body["error"] == "InternetDataError"
+    assert [r for r in caplog.records if r.name == "internetdata"] == []
+
+
+def test_block_if_passes_a_spent_quota_unless_it_fails_closed() -> None:
+    visitor = call(client=spent(), ip_selector=fixed_ip)
 
     assert visitor.get("/guarded").status_code == 200
     assert visitor.get("/guarded-closed").status_code == 403
