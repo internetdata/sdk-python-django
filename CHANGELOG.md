@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.3 - 2026-12-07
+
+### Features
+
+- Require internetdata 3.3.0: a spent quota's 429 is logged once a minute ([`f1d5b6f`](https://github.com/internetdata/sdk-python-django/commit/f1d5b6f65cde3ede9be6b089c7dcccf83cc04115))
+
 ## 2.0.2 - 2026-12-05
 
 ### Features
