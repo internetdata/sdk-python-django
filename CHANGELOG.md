@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.5 - 2026-12-11
+
+### Features
+
+- Require internetdata 3.4.0: allow_bots sends the User-Agent of 19 more named crawlers ([`8277c12`](https://github.com/internetdata/sdk-python-django/commit/8277c12a345f29bd6aab40c38cb5c5bcd15a75df))
+
 ## 2.0.4 - 2026-12-08
 
 ### Fixes
