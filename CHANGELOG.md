@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.6 - 2026-12-12
+
+### Fixes
+
+- Require internetdata 3.4.1: the middleware refuses a bad retry count and block condition where it is built ([`7043f51`](https://github.com/internetdata/sdk-python-django/commit/7043f51b6381b32b36bca6b4aa4c5abd58763bcf))
+
 ## 2.0.5 - 2026-12-11
 
 ### Features
