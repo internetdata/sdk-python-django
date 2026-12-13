@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.8 - 2026-12-13
+
+### Fixes
+
+- Require internetdata 3.4.3: an optional member sent as null reads as absent, and a skip or selector that cannot be called is refused where the middleware is built ([`78dbe52`](https://github.com/internetdata/sdk-python-django/commit/78dbe521b20d93803448952f8de5aca604600584))
+
 ## 2.0.7 - 2026-12-12
 
 ### Fixes
