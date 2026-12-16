@@ -787,6 +787,52 @@ def test_a_condition_on_the_bot_flag_refuses_a_bot_from_a_public_peer(
     assert bool(warned) is not paid, "only an answer without the flag is a plan gap"
 
 
+# IP Place is a paid answer's too: the README's middleware with a condition on `is_place` or on
+# `place.category`, served a PUBLIC peer, refuses an address that serves a place and lets any
+# other through, and warns once that a free answer, which lacks both, can never match.
+PLACE_IP = "185.143.36.10"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [{"is_place": True}, {"place": {"category": "airport"}}],
+    ids=["the flag", "the category"],
+)
+@pytest.mark.parametrize("paid", [True, False], ids=["a paid answer", "a free answer"])
+def test_a_condition_on_a_place_refuses_it_from_a_public_peer(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    condition: dict[str, Any],
+    paid: bool,
+) -> None:
+    place = {**ANSWERS["paid-every-detail"], "ip": PLACE_IP}
+    served = (
+        {PLACE_IP: place, PUBLIC_IP: PAID}
+        if paid
+        else {ip: {**FREE, "ip": ip} for ip in (PLACE_IP, PUBLIC_IP)}
+    )
+    sent: list[str] = []
+
+    def handle(_transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        if request.url.host != "api.internetdata.io":
+            raise httpx.ConnectError("only the API's host answers here", request=request)
+        ip = request.url.path.lstrip("/")
+        sent.append(ip)
+        return httpx.Response(200, json=served[ip])
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    monkeypatch.setenv("INTERNETDATA_API_KEY", "a-key")
+    client = call(api_key=os.environ.get("INTERNETDATA_API_KEY"), block_condition=condition)
+    statuses = [
+        client.get("/", REMOTE_ADDR=peer).status_code for peer in (PLACE_IP, PUBLIC_IP)
+    ]
+
+    assert statuses == ([403, 200] if paid else [200, 200])
+    assert sent == [PLACE_IP, PUBLIC_IP]
+    warned = [r for r in caplog.records if "names " in r.getMessage()]
+    assert bool(warned) is not paid, "only an answer without the member is a plan gap"
+
+
 # A capped answer is a failed lookup to the middleware: the request goes on with nothing
 # attached unless it fails closed, and one error naming quota_exceeded is logged.
 CAPPED = MIDDLEWARE["capped"]
