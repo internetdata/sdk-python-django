@@ -823,9 +823,7 @@ def test_a_condition_on_a_place_refuses_it_from_a_public_peer(
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     monkeypatch.setenv("INTERNETDATA_API_KEY", "a-key")
     client = call(api_key=os.environ.get("INTERNETDATA_API_KEY"), block_condition=condition)
-    statuses = [
-        client.get("/", REMOTE_ADDR=peer).status_code for peer in (PLACE_IP, PUBLIC_IP)
-    ]
+    statuses = [client.get("/", REMOTE_ADDR=peer).status_code for peer in (PLACE_IP, PUBLIC_IP)]
 
     assert statuses == ([403, 200] if paid else [200, 200])
     assert sent == [PLACE_IP, PUBLIC_IP]
