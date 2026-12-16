@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.9 - 2026-12-16
+
+### Features
+
+- Require internetdata 3.5.0: IP Place's is_place and place, and the capped answer's new message ([`b247311`](https://github.com/internetdata/sdk-python-django/commit/b247311a637cd2fb8e6bea9dcc8e80c9d1dbe75a))
+
 ## 2.0.8 - 2026-12-13
 
 ### Fixes
