@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.10 - 2026-12-23
+
+### Fixes
+
+- Require internetdata 3.5.1: the middleware warns once of a non-public client address, whatever the address ([`9ac3144`](https://github.com/internetdata/sdk-python-django/commit/9ac3144546e8f890072220a6a1ec278223681046))
+- README: a server using no key has a quota of its own ([`a06847d`](https://github.com/internetdata/sdk-python-django/commit/a06847dfff799956efc838e7cb6eaf1f60234eb0))
+
 ## 2.0.9 - 2026-12-16
 
 ### Features
