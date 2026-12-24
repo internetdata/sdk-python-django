@@ -119,6 +119,7 @@ def block_if(
     saw raises ``ImproperlyConfigured``: a check that silently never ran would be worse
     than none.
     """
+    _check_on_blocked(on_blocked)
     refuse = on_blocked or _refuse
     guards: dict[str, Guard] = {}
 
@@ -188,9 +189,9 @@ class InternetDataMiddleware:
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         configured: dict[str, Any] = dict(getattr(settings, "INTERNETDATA", {}) or {})
-        self._on_blocked: Callable[[HttpRequest, Lookup], HttpResponse] = (
-            configured.pop("on_blocked", None) or _refuse
-        )
+        on_blocked = configured.pop("on_blocked", None)
+        _check_on_blocked(on_blocked)
+        self._on_blocked: Callable[[HttpRequest, Lookup], HttpResponse] = on_blocked or _refuse
         self._core: Core[HttpRequest] = Core(
             Options(**configured), default_ip_selector, _user_agent
         )
@@ -216,6 +217,16 @@ def _refusal(
     that only logs does, still refuses: a view would otherwise run."""
     answer = on_blocked(request, found)
     return _refuse(request, found) if answer is None else answer
+
+
+def _check_on_blocked(on_blocked: object) -> None:
+    """Refuse an ``on_blocked`` that cannot be called where it is set: left in place, it
+    raised out of every request it should have refused."""
+    if on_blocked and not callable(on_blocked):
+        raise TypeError(
+            "internetdata: on_blocked must be callable, or None to leave it unset, "
+            f"not {type(on_blocked).__name__}"
+        )
 
 
 def _user_agent(request: HttpRequest) -> str | None:

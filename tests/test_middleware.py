@@ -7,6 +7,7 @@ a public address, through a selector.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -34,7 +35,7 @@ django.setup()
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.wsgi import get_wsgi_application
-from django.http import HttpRequest, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.test import Client, RequestFactory
 from django.urls import path
 from django.utils.decorators import method_decorator
@@ -1162,3 +1163,53 @@ def test_an_on_blocked_that_returns_nothing_still_refuses() -> None:
     )
     assert get(client) == (403, {"error": "access denied"})
     assert NOTED == [PUBLIC_IP], "on_blocked was still asked"
+
+
+@pytest.mark.parametrize(
+    "on_blocked",
+    ["myproject.views.refused", True, HttpResponse(status=403)],
+    ids=["a-dotted-path", "True", "a-response"],
+)
+def test_an_on_blocked_that_cannot_be_called_is_refused_where_it_is_built(
+    on_blocked: Any,
+) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "on_blocked": on_blocked}
+    # Django builds its middleware with the application, before any request.
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        get_wsgi_application()
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        block_if(EMBARGO, on_blocked=on_blocked)
+
+
+# A settings file may well write `DEBUG and handler`, which is unset when it is False.
+@pytest.mark.parametrize("unset", [None, False, ""])
+def test_an_unset_on_blocked_leaves_the_403(unset: Any) -> None:
+    client = call(
+        client=serving(FREE), ip_selector=fixed_ip, block_condition=EMBARGO, on_blocked=unset
+    )
+    assert get(client) == (403, {"error": "access denied"})
+    get_wsgi_application()
+    block_if(EMBARGO, on_blocked=unset)
+
+
+class Refuser:
+    def __call__(self, request: HttpRequest, found: Any) -> JsonResponse:
+        return self.refuse(request, found)
+
+    def refuse(self, request: HttpRequest, found: Any) -> JsonResponse:
+        return JsonResponse({"why": found.result.location.country}, status=451)
+
+
+@pytest.mark.parametrize(
+    "on_blocked",
+    [Refuser(), Refuser().refuse, functools.partial(Refuser.refuse, Refuser())],
+    ids=["an-object", "a-bound-method", "a-partial"],
+)
+def test_on_blocked_takes_any_callable(on_blocked: Any) -> None:
+    client = call(
+        client=serving(FREE),
+        ip_selector=fixed_ip,
+        block_condition=EMBARGO,
+        on_blocked=on_blocked,
+    )
+    assert get(client) == (451, {"why": "AT"})
