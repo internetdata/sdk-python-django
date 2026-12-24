@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.11 - 2026-12-24
+
+### Features
+
+- Require internetdata 3.6.0: a refused key and a failed lookup are logged, and a long User-Agent no longer gets past a block ([`754c5b3`](https://github.com/internetdata/sdk-python-django/commit/754c5b3e15aea186bd3f45610dd47173bec80b78))
+
+### Fixes
+
+- An on_blocked of None leaves the middleware's own refusal ([`6cd1e66`](https://github.com/internetdata/sdk-python-django/commit/6cd1e66ca8170253b99e021ba430398a1d9bda30))
+- block_if through method_decorator warns once, not on every request ([`7aa415e`](https://github.com/internetdata/sdk-python-django/commit/7aa415eee6273ec73f2e7b4ced87e994f3b934d8))
+
 ## 2.0.10 - 2026-12-23
 
 ### Fixes
