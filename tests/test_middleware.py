@@ -260,6 +260,18 @@ def test_a_condition_reaches_the_evidence_fields() -> None:
     assert status == 403, "a provider must compare without case"
 
 
+def test_an_on_blocked_of_none_leaves_the_middlewares_own_refusal() -> None:
+    status, body = get(
+        call(
+            client=serving(FREE),
+            ip_selector=fixed_ip,
+            block_condition=EMBARGO,
+            on_blocked=None,
+        )
+    )
+    assert (status, body) == (403, {"error": "access denied"})
+
+
 def test_on_blocked_replaces_the_refusal() -> None:
     status, body = get(
         call(
