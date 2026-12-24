@@ -120,14 +120,22 @@ def block_if(
     than none.
     """
     refuse = on_blocked or _refuse
+    guards: dict[str, Guard] = {}
 
     def decorate(view: View) -> View:
-        guard = Guard(
-            condition,
-            fail_closed=fail_closed,
-            on_missing_field=on_missing_field,
-            on_warn=on_warn,
-            name=f"block_if on {getattr(view, '__qualname__', view)}",
+        # method_decorator applies this to a new function on every request, so a view's guard
+        # is kept by its name, or each request would warn again of what the plan lacks.
+        name = f"block_if on {getattr(view, '__qualname__', view)}"
+        key = f"{getattr(view, '__module__', '')} {name}"
+        guard = guards.get(key) or guards.setdefault(
+            key,
+            Guard(
+                condition,
+                fail_closed=fail_closed,
+                on_missing_field=on_missing_field,
+                on_warn=on_warn,
+                name=name,
+            ),
         )
 
         def refusal(request: HttpRequest) -> HttpResponse | None:

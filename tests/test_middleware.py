@@ -37,6 +37,8 @@ from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, JsonResponse
 from django.test import Client, RequestFactory
 from django.urls import path
+from django.utils.decorators import method_decorator
+from django.views import View
 from internetdata import InternetData
 
 from internetdata_django import (
@@ -1009,3 +1011,29 @@ def test_block_if_passes_a_spent_quota_unless_it_fails_closed() -> None:
 
     assert visitor.get("/guarded").status_code == 200
     assert visitor.get("/guarded-closed").status_code == 403
+
+
+# method_decorator applies the decorator to a new function on every request.
+def test_block_if_through_method_decorator_warns_once_per_view() -> None:
+    warnings: list[str] = []
+    gate = block_if({"location": {"city": "Vienna"}}, on_warn=warnings.append)
+
+    class Checkout(View):
+        @method_decorator(gate)
+        def get(self, request: Any) -> JsonResponse:
+            return view(request)
+
+    class Signup(View):
+        @method_decorator(gate)
+        def get(self, request: Any) -> JsonResponse:
+            return view(request)
+
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    for _ in range(3):
+        for guarded_view in (Checkout.as_view(), Signup.as_view()):
+            request = RequestFactory().get("/")
+            assert InternetDataMiddleware(guarded_view)(request).status_code == 200
+
+    named = sorted(w.split(" names ")[0] for w in warnings)
+    prefix = "block_if on test_block_if_through_method_decorator_warns_once_per_view.<locals>."
+    assert named == [f"{prefix}Checkout.get", f"{prefix}Signup.get"]
