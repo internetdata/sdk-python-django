@@ -991,7 +991,7 @@ def test_a_spent_quota_logs_one_error_naming_quota_exceeded_however_many_request
     ("status", "headers"),
     [(500, {}), (401, {}), (403, {}), (400, {}), (429, {"Retry-After": "7"})],
 )
-def test_a_failure_that_is_not_a_spent_quota_logs_no_error(
+def test_a_failure_that_is_not_a_spent_quota_logs_no_quota_line(
     caplog: pytest.LogCaptureFixture, status: int, headers: dict[str, str]
 ) -> None:
     visitor = call(
@@ -1003,7 +1003,7 @@ def test_a_failure_that_is_not_a_spent_quota_logs_no_error(
         got, body = get(visitor)
 
     assert got == 200 and body["error"] == "InternetDataError"
-    assert [r for r in caplog.records if r.name == "internetdata"] == []
+    assert not [r for r in caplog.records if "quota_exceeded" in r.getMessage()]
 
 
 def test_block_if_passes_a_spent_quota_unless_it_fails_closed() -> None:
@@ -1037,3 +1037,89 @@ def test_block_if_through_method_decorator_warns_once_per_view() -> None:
     named = sorted(w.split(" names ")[0] for w in warnings)
     prefix = "block_if on test_block_if_through_method_decorator_warns_once_per_view.<locals>."
     assert named == [f"{prefix}Checkout.get", f"{prefix}Signup.get"]
+
+
+# A failed lookup is logged by the core, at most once a minute, and the request passes or not by
+# ``fail_closed``. Three requests each, so a line logged every time shows.
+FAILED = MIDDLEWARE["failedLookups"]
+
+
+@pytest.mark.parametrize("fail_closed", [False, True], ids=["failOpen", "failClosed"])
+@pytest.mark.parametrize("case", FAILED["cases"], ids=lambda c: c["name"])
+def test_corpus_failed_lookups(
+    case: dict[str, Any], fail_closed: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = call(
+        client=serving(case["body"], status=case["status"], headers=case["headers"]),
+        ip_selector=fixed_ip,
+        block_condition=FAILED["condition"],
+        fail_closed=fail_closed,
+    )
+    with caplog.at_level(logging.DEBUG, logger="internetdata"):
+        responses = [get(client) for _ in range(3)]
+
+    expect = FAILED["expect"]["failClosed" if fail_closed else "failOpen"]
+    for status, body in responses:
+        assert status == (200 if expect["passes"] else 403)
+        if expect["passes"]:
+            assert body["country"] is None and body["error"], "nothing may be attached"
+    told = [r for r in caplog.records if "a lookup raised" in r.getMessage()]
+    if case["log"] is None:
+        assert told == []
+        return
+    [line] = told
+    message = line.getMessage()
+    assert (
+        line.levelno == {"error": logging.ERROR, "warn": logging.WARNING}[case["log"]["level"]]
+    )
+    assert f"a lookup raised {case['log']['names']}" in message
+    assert f"was {'refused' if fail_closed else 'let through'}" in message
+    assert PUBLIC_IP not in message
+    assert not any(str(value) in message for value in case["body"].values())
+
+
+@pytest.mark.parametrize("key", MIDDLEWARE["noKey"]["keys"], ids=repr)
+def test_corpus_no_key(
+    key: str | None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("INTERNETDATA_API_KEY", raising=False)
+    case = MIDDLEWARE["noKey"]
+    client = call(api_key=key)
+    with caplog.at_level(logging.WARNING, logger="internetdata"):
+        get(client)
+        get(client)
+    told = [r for r in caplog.records if case["names"] in r.getMessage()]
+    assert len(told) == case["warnings"], [r.getMessage() for r in caplog.records]
+
+
+def test_a_client_of_the_callers_is_warned_of_no_key_by_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="internetdata"):
+        get(call(client=serving(FREE)))
+    assert not [r for r in caplog.records if MIDDLEWARE["noKey"]["names"] in r.getMessage()]
+
+
+# The agent travels in the lookup's URL, so it is cut to what the API reads.
+@pytest.mark.parametrize("agent", MIDDLEWARE["longAgent"]["agents"], ids=["quotes", "euros"])
+def test_corpus_long_agent(agent: dict[str, Any]) -> None:
+    case = MIDDLEWARE["longAgent"]
+    sent: list[str | None] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params.get("user_agent"))
+        return httpx.Response(200, json={**FREE, "ip": case["ip"], "is_vpn": True})
+
+    client = call(
+        client=InternetData(cache=False, retries=0, transport=httpx.MockTransport(handle)),
+        ip_selector=lambda _request: case["ip"],
+        block_condition=case["condition"],
+        allow_bots=True,
+    )
+    full = agent["prefix"] + agent["repeat"] * agent["times"]
+    status = client.get("/", HTTP_USER_AGENT=full).status_code
+
+    assert status == (403 if case["expect"]["blocked"] else 200)
+    assert len(sent) == case["expect"]["requests"]
+    assert sent == [full.encode()[: agent["sentBytes"]].decode()]
+    assert len(sent[0].encode()) == agent["sentBytes"]  # type: ignore[union-attr]
