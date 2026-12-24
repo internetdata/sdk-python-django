@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.12 - 2026-12-24
+
+### Fixes
+
+- A refused visitor stays refused when on_blocked returns nothing ([`072cfee`](https://github.com/internetdata/sdk-python-django/commit/072cfee8e1527de47d2de63b2d8f9ab6ab9c57f4))
+- An on_blocked that cannot be called is refused where it is set ([`0f76246`](https://github.com/internetdata/sdk-python-django/commit/0f76246d2e11faca6ac091ef0abbf318b7342e1c))
+
 ## 2.0.11 - 2026-12-24
 
 ### Features
