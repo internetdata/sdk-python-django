@@ -1123,3 +1123,42 @@ def test_corpus_long_agent(agent: dict[str, Any]) -> None:
     assert len(sent) == case["expect"]["requests"]
     assert sent == [full.encode()[: agent["sentBytes"]].decode()]
     assert len(sent[0].encode()) == agent["sentBytes"]  # type: ignore[union-attr]
+
+
+NOTED: list[str | None] = []
+
+
+def note(request: HttpRequest, found: Any) -> Any:
+    """An on_blocked that only logs, or forgets its return."""
+    NOTED.append(found.ip)
+
+
+@block_if(EMBARGO, on_blocked=note)
+def guarded_noted(request: HttpRequest) -> JsonResponse:
+    return view(request)
+
+
+@block_if(EMBARGO, on_blocked=note)
+async def guarded_noted_async(request: HttpRequest) -> JsonResponse:
+    return view(request)
+
+
+urlpatterns.append(path("guarded-noted", guarded_noted))
+urlpatterns.append(path("guarded-noted-async", guarded_noted_async))
+
+
+@pytest.mark.parametrize("url", ["/guarded-noted", "/guarded-noted-async"])
+def test_block_if_still_refuses_when_on_blocked_returns_nothing(url: str) -> None:
+    NOTED.clear()
+    client = call(client=serving(FREE), ip_selector=fixed_ip)
+    assert get(client, url) == (403, {"error": "access denied"})
+    assert NOTED == [PUBLIC_IP], "on_blocked was still asked"
+
+
+def test_an_on_blocked_that_returns_nothing_still_refuses() -> None:
+    NOTED.clear()
+    client = call(
+        client=serving(FREE), ip_selector=fixed_ip, block_condition=EMBARGO, on_blocked=note
+    )
+    assert get(client) == (403, {"error": "access denied"})
+    assert NOTED == [PUBLIC_IP], "on_blocked was still asked"
