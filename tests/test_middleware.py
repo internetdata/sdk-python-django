@@ -1291,3 +1291,25 @@ def test_corpus_a_condition_that_constrains_nothing_is_refused(case: dict[str, A
     # A per-view check refuses it as the view is decorated.
     with pytest.raises(ValueError, match="constrains nothing"):
         block_if(case["condition"])(view)
+
+
+async def refuse_later(request: HttpRequest, found: Any) -> JsonResponse:
+    return JsonResponse({"why": found.result.location.country}, status=451)
+
+
+@method_decorator(block_if(EMBARGO, on_blocked=refuse_later), name="dispatch")  # type: ignore[arg-type]
+class AsyncDispatchRefusedLater(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+urlpatterns.append(path("async-later", AsyncDispatchRefusedLater.as_view()))
+
+
+def test_an_async_on_blocked_on_an_async_views_dispatch_still_answers() -> None:
+    """Django awaited what such an ``on_blocked`` handed back there before the refusal was
+    made awaitable, so it has to be awaited for it now."""
+    call(client=serving(FREE), ip_selector=fixed_ip)
+    response = asyncio.run(AsyncClient().get("/async-later"))
+    assert response.status_code == 451
+    assert json.loads(response.content) == {"why": "AT"}
