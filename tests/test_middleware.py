@@ -1280,3 +1280,14 @@ def test_method_decorator_on_an_async_views_sync_methods_refuses_with_a_403(
         assert response.status_code == status, f"{url} {server}"
         if status == 403:
             assert json.loads(response.content) == {"error": "access denied"}
+
+
+@pytest.mark.parametrize("case", MIDDLEWARE["invalidConditions"], ids=lambda c: c["name"])
+def test_corpus_a_condition_that_constrains_nothing_is_refused(case: dict[str, Any]) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "block_condition": case["condition"]}
+    # Django builds its middleware with the application, before any request.
+    with pytest.raises(ValueError, match="constrains nothing"):
+        get_wsgi_application()
+    # A per-view check refuses it as the view is decorated.
+    with pytest.raises(ValueError, match="constrains nothing"):
+        block_if(case["condition"])(view)
