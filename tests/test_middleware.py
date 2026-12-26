@@ -7,6 +7,7 @@ a public address, through a selector.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -36,7 +37,7 @@ django.setup()
 from django.core.exceptions import ImproperlyConfigured
 from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.test import Client, RequestFactory
+from django.test import AsyncClient, Client, RequestFactory
 from django.urls import path
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -59,6 +60,7 @@ MIDDLEWARE = CORPUS["middleware"]
 ANSWERS: dict[str, dict[str, Any]] = {case["name"]: case["body"] for case in CORPUS["lookup"]}
 FREE = ANSWERS["free-answer"]
 PAID = ANSWERS["paid-full-shape"]
+ELSEWHERE = {**FREE, "location": {**FREE["location"], "country": "FR"}}
 PUBLIC_IP = PAID["ip"]
 EMBARGO = {"location": {"country": ["DE", "AT"]}}
 
@@ -1213,3 +1215,68 @@ def test_on_blocked_takes_any_callable(on_blocked: Any) -> None:
         on_blocked=on_blocked,
     )
     assert get(client) == (451, {"why": "AT"})
+
+
+def passing_on(view_func: Any) -> Any:
+    """Another decorator between ``method_decorator`` and ``block_if``."""
+
+    @functools.wraps(view_func)
+    def wrapper(request: Any, *args: Any, **kwargs: Any) -> Any:
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+@method_decorator(block_if(EMBARGO), name="dispatch")
+class AsyncDispatchGuarded(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+@method_decorator([block_if(EMBARGO), passing_on], name="dispatch")
+class AsyncDispatchStacked(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+@method_decorator(block_if(EMBARGO), name="options")
+class AsyncOptionsGuarded(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+@method_decorator(block_if(EMBARGO), name="http_method_not_allowed")
+class AsyncRefusingGuarded(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+urlpatterns.append(path("async-dispatch", AsyncDispatchGuarded.as_view()))
+urlpatterns.append(path("async-stacked", AsyncDispatchStacked.as_view()))
+urlpatterns.append(path("async-options", AsyncOptionsGuarded.as_view()))
+urlpatterns.append(path("async-refusing", AsyncRefusingGuarded.as_view()))
+
+
+@pytest.mark.parametrize("server", ["wsgi", "asgi"])
+@pytest.mark.parametrize(
+    ("method", "url", "passes"),
+    [
+        ("get", "/async-dispatch", 200),
+        ("get", "/async-stacked", 200),
+        ("options", "/async-options", 200),
+        ("put", "/async-refusing", 405),
+    ],
+)
+def test_method_decorator_on_an_async_views_sync_methods_refuses_with_a_403(
+    server: str, method: str, url: str, passes: int
+) -> None:
+    """Django awaits what these return on an async view, so a refusal has to be awaitable."""
+    for body, status in ((FREE, 403), (ELSEWHERE, passes)):
+        call(client=serving(body), ip_selector=fixed_ip)
+        if server == "wsgi":
+            response = getattr(Client(), method)(url)
+        else:
+            response = asyncio.run(getattr(AsyncClient(), method)(url))
+        assert response.status_code == status, f"{url} {server}"
+        if status == 403:
+            assert json.loads(response.content) == {"error": "access denied"}
