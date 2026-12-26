@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.13 - 2026-12-26
+
+### Features
+
+- Require internetdata 3.7.0: a wrong base URL is logged, and a base_url password is never printed ([`6503cc8`](https://github.com/internetdata/sdk-python-django/commit/6503cc8658d26e2f5cd085702ce90fd2ddb8ac9f))
+
+### Fixes
+
+- block_if through method_decorator on an async view's dispatch refuses with a 403 ([`5f86b3f`](https://github.com/internetdata/sdk-python-django/commit/5f86b3f557c714a90df0d135a18ac02563ee7080))
+
 ## 2.0.12 - 2026-12-24
 
 ### Fixes
