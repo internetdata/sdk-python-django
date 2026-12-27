@@ -1313,3 +1313,97 @@ def test_an_async_on_blocked_on_an_async_views_dispatch_still_answers() -> None:
     response = asyncio.run(AsyncClient().get("/async-later"))
     assert response.status_code == 451
     assert json.loads(response.content) == {"why": "AT"}
+
+
+async def refuse_later(request: HttpRequest, found: Any) -> HttpResponse:
+    await asyncio.sleep(0)
+    return JsonResponse({"why": "later"}, status=451)
+
+
+async def note_later(request: HttpRequest, found: Any) -> Any:
+    await asyncio.sleep(0)
+    NOTED.append(found.ip)
+
+
+class RefuseLater:
+    async def __call__(self, request: HttpRequest, found: Any) -> HttpResponse:
+        return await refuse_later(request, found)
+
+
+ASYNC_REFUSALS: dict[str, tuple[Any, tuple[int, dict[str, Any]]]] = {
+    "async-def": (refuse_later, (451, {"why": "later"})),
+    "returns-nothing": (note_later, (403, {"error": "access denied"})),
+    "async-call": (RefuseLater(), (451, {"why": "later"})),
+}
+
+
+def _sync_view(request: HttpRequest) -> JsonResponse:
+    return view(request)
+
+
+async def _async_view(request: HttpRequest) -> JsonResponse:
+    return view(request)
+
+
+class _SyncClass(View):
+    def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+class _AsyncClass(View):
+    async def get(self, request: HttpRequest) -> JsonResponse:
+        return view(request)
+
+
+for _name, (_refuser, _) in ASYNC_REFUSALS.items():
+    _gate = block_if(EMBARGO, on_blocked=_refuser)
+
+    @method_decorator(_gate, name="dispatch")
+    class _Sync(_SyncClass):
+        pass
+
+    @method_decorator(_gate, name="dispatch")
+    class _Async(_AsyncClass):
+        pass
+
+    urlpatterns += [
+        path(f"later/{_name}/sync", _gate(_sync_view)),
+        path(f"later/{_name}/async", _gate(_async_view)),
+        path(f"later/{_name}/sync-class", _Sync.as_view()),
+        path(f"later/{_name}/async-class", _Async.as_view()),
+    ]
+
+
+def _through(protocol: str, url: str) -> tuple[int, dict[str, Any]]:
+    if protocol == "wsgi":
+        return get(Client(), url)
+    response = asyncio.run(AsyncClient().get(url))
+    return response.status_code, json.loads(response.content)
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+@pytest.mark.parametrize("kind", ["sync", "async"])
+def test_an_async_on_blocked_answers_for_the_middleware(
+    protocol: str, name: str, kind: str
+) -> None:
+    refuser, expected = ASYNC_REFUSALS[name]
+    settings.INTERNETDATA = {
+        "client": serving(FREE),
+        "ip_selector": fixed_ip,
+        "block_condition": EMBARGO,
+        "on_blocked": refuser,
+    }
+    url = "/" if kind == "sync" else f"/later/{name}/async"
+    assert _through(protocol, url) == expected
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+@pytest.mark.parametrize("kind", ["sync", "async", "sync-class", "async-class"])
+def test_an_async_on_blocked_answers_for_block_if(protocol: str, name: str, kind: str) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    NOTED.clear()
+    assert _through(protocol, f"/later/{name}/{kind}") == ASYNC_REFUSALS[name][1]
+    if name == "returns-nothing":
+        assert NOTED == [PUBLIC_IP], "on_blocked was still asked"

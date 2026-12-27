@@ -81,7 +81,7 @@ def signup(request):
     return render(request, "signup.html")
 ```
 
-Replace the refusal with `on_blocked`, which takes the request and the answer and returns a response:
+Replace the refusal with `on_blocked`, which takes the request and the answer and returns a response. It may be `async def`, under WSGI and ASGI alike:
 
 ```python
 INTERNETDATA = {
