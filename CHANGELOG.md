@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.14 - 2026-12-27
+
+### Fixes
+
+- An async def on_blocked answers a refused visitor ([`f2c66bd`](https://github.com/internetdata/sdk-python-django/commit/f2c66bd97ec2fd89fa827031d5e3f74a66f9b098))
+- Require internetdata 3.7.1: the key is no longer printed, and a bad base_url stops the app at startup ([`5295d9e`](https://github.com/internetdata/sdk-python-django/commit/5295d9e3f2e2e894893f5366d3dd692c370d862f))
+
 ## 2.0.13 - 2026-12-26
 
 ### Features
