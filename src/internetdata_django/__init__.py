@@ -174,7 +174,11 @@ def block_if(
             refused = refusal(request)
             if refused is None:
                 return view(request, *args, **kwargs)
-            return _resolved(refused) if awaited else _finished(refused)
+            if awaited:
+                return _resolved(refused)
+            if isawaitable(refused) and _answers_an_async_view(request):
+                return refused
+            return _finished(refused)
 
         return guarded  # type: ignore[return-value]
 
@@ -205,6 +209,13 @@ def _finished(response: Any) -> Any:
     """``response`` for a caller that cannot await it, an ``async def`` ``on_blocked``'s run to
     its end: on the server's event loop under ASGI, and on one of its own under WSGI."""
     return async_to_sync(_resolved)(response) if isawaitable(response) else response
+
+
+def _answers_an_async_view(request: HttpRequest) -> bool:
+    """Whether Django resolved this request to an async view, and so awaits what comes back:
+    from a sync method of one that ``_is_awaited`` does not know, too."""
+    match = getattr(request, "resolver_match", None)
+    return match is not None and iscoroutinefunction(match.func)
 
 
 class InternetDataMiddleware:

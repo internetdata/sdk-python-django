@@ -1407,3 +1407,31 @@ def test_an_async_on_blocked_answers_for_block_if(protocol: str, name: str, kind
     assert _through(protocol, f"/later/{name}/{kind}") == ASYNC_REFUSALS[name][1]
     if name == "returns-nothing":
         assert NOTED == [PUBLIC_IP], "on_blocked was still asked"
+
+
+def _unwrapped(method: Any) -> Any:
+    """A decorator that keeps no trace of the method it wraps, as one without
+    ``functools.wraps`` does, so ``block_if`` cannot tell that Django awaits it."""
+
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        return method(request, *args, **kwargs)
+
+    return wrapper
+
+
+for _name, (_refuser, _) in ASYNC_REFUSALS.items():
+
+    @method_decorator([block_if(EMBARGO, on_blocked=_refuser), _unwrapped], name="dispatch")
+    class _Hidden(_AsyncClass):
+        pass
+
+    urlpatterns.append(path(f"later/{_name}/hidden", _Hidden.as_view()))
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+def test_an_async_on_blocked_answers_where_the_method_is_not_known_to_be_awaited(
+    protocol: str, name: str
+) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    assert _through(protocol, f"/later/{name}/hidden") == ASYNC_REFUSALS[name][1]
