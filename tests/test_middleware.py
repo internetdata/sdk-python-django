@@ -1183,6 +1183,33 @@ def test_an_on_blocked_that_cannot_be_called_is_refused_where_it_is_built(
         block_if(EMBARGO, on_blocked=on_blocked)
 
 
+@pytest.mark.parametrize("option", ["skip", "ip_selector"])
+def test_an_async_skip_or_selector_stops_the_application(option: str) -> None:
+    """Neither is awaited: an async ``skip`` answered a coroutine, which is true, so every
+    request was skipped, and an async selector resolved no address. Both let a visitor the
+    condition names in."""
+
+    async def never_awaited(_request: Any) -> None:
+        return None
+
+    settings.INTERNETDATA = {"client": serving(FREE), option: never_awaited}
+    with pytest.raises(TypeError, match=f"{option} must not be async"):
+        get_wsgi_application()
+
+
+def test_a_skip_that_answers_a_coroutine_skips_nobody() -> None:
+    async def check(_request: Any) -> bool:
+        return False
+
+    client = call(
+        client=serving(FREE),
+        ip_selector=fixed_ip,
+        block_condition=EMBARGO,
+        skip=lambda request: check(request),
+    )
+    assert get(client) == (403, {"error": "access denied"})
+
+
 # A settings file may well write `DEBUG and handler`, which is unset when it is False.
 @pytest.mark.parametrize("unset", [None, False, ""])
 def test_an_unset_on_blocked_leaves_the_403(unset: Any) -> None:
