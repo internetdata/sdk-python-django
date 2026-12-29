@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import socket
 import threading
 from typing import Any
@@ -39,7 +40,7 @@ django.setup()
 from django.core.exceptions import ImproperlyConfigured
 from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.test import AsyncClient, Client, RequestFactory
+from django.test import AsyncClient, Client, RequestFactory, override_settings
 from django.urls import path
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -1569,3 +1570,65 @@ urlpatterns.append(path("called/around", _around(_HiddenInside.as_view())))
 def test_an_async_decorator_around_a_hidden_method_still_answers(protocol: str) -> None:
     settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
     assert _through(protocol, "/called/around") == (451, {"why": "later"})
+
+
+def readme_check() -> Any:
+    """The README's own check of a forged crawler the verdict rule cannot see."""
+    [block] = [
+        code
+        for code in re.findall(r"```python\n(.*?)```", README, re.DOTALL)
+        if "def refuse_unchecked_crawlers" in code
+    ]
+    names: dict[str, Any] = {}
+    exec(block, names)  # noqa: S102 - our own README
+    return names["refuse_unchecked_crawlers"]
+
+
+README = (pathlib.Path(__file__).parent.parent / "README.md").read_text()
+refuse_unchecked_crawlers = readme_check()
+
+
+def crawler_answers(verdict: str, bot: dict[str, Any] | None) -> InternetData:
+    """Answers carrying ``bot`` where the plan has it, and ``verdict`` for a sent agent."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body: dict[str, Any] = {**FREE, "ip": request.url.path.lstrip("/")}
+        if bot is not None:
+            body["bot"] = bot
+        if "user_agent" in request.url.params:
+            body["user_agent"] = {"agent": "Googlebot", "kind": "bot", "verdict": verdict}
+        return httpx.Response(200, json=body)
+
+    return InternetData(cache=False, retries=0, transport=httpx.MockTransport(handle))
+
+
+@pytest.mark.parametrize(
+    ("verdict", "bot", "status"),
+    [
+        ("spoofed", {}, 403),
+        ("verified", {**PAID["bot"], "verified": True}, 200),
+        ("verified", None, 200),
+    ],
+    ids=["a-forged-crawler", "a-real-one", "a-plan-without-bot"],
+)
+def test_the_readmes_check_refuses_a_forged_crawler_past_the_fourth_agent(
+    verdict: str, bot: dict[str, Any] | None, status: int
+) -> None:
+    settings.INTERNETDATA = {
+        "client": crawler_answers(verdict, bot),
+        "allow_bots": True,
+        "block_condition": {"user_agent": {"verdict": "spoofed"}},
+    }
+    middleware = [
+        "internetdata_django.InternetDataMiddleware",
+        f"{__name__}.refuse_unchecked_crawlers",
+    ]
+    with override_settings(MIDDLEWARE=middleware):
+        client = Client()
+
+        def visit(agent: str, peer: str = PUBLIC_IP) -> int:
+            return int(client.get("/", REMOTE_ADDR=peer, HTTP_USER_AGENT=agent).status_code)
+
+        assert [visit(crawler(n)) for n in range(1, 7)] == [status] * 6
+        assert visit("Mozilla/5.0") == 200, "a browser claims no crawler"
+        assert visit(crawler(1), "127.0.0.1") == 200, "a private address is answered locally"
