@@ -103,7 +103,7 @@ INTERNETDATA = {
 }
 ```
 
-With it on, a condition can name the verdict, refusing a forged crawler: `{"user_agent": {"verdict": "spoofed"}}`. Past its four agents an address gets no verdict, so a forged crawler gets by that rule. On a plan that answers `bot`, this refuses it too, listed in `MIDDLEWARE` after ours:
+With it on, a condition can name the verdict, refusing a forged crawler: `{"user_agent": {"verdict": "spoofed"}}`. Past its four agents an address gets no verdict, so a forged crawler gets by that rule. On a plan that answers `bot`, this refuses any crawler name past the four unless `bot` vouches for the address. List it in `MIDDLEWARE` after ours:
 
 ```python
 from django.http import HttpResponseForbidden
