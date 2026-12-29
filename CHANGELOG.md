@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.16 - 2026-12-29
+
+### Fixes
+
+- An async view that calls a block_if view with an async on_blocked no longer answers 500 ([`cc4c554`](https://github.com/internetdata/sdk-python-django/commit/cc4c55478cdf7f3d14c2caa8015d17a5b6d3b5be))
+- Require internetdata 3.8.1: an address with its port is checked, not let through ([`f5f236f`](https://github.com/internetdata/sdk-python-django/commit/f5f236f532a5bc05bfef4d8954b8fb82bf2eb4f9))
+
 ## 2.0.15 - 2026-12-28
 
 ### Features
