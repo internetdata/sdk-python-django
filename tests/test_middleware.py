@@ -1576,6 +1576,34 @@ def test_an_async_decorator_around_a_hidden_method_still_answers(protocol: str) 
     assert _through(protocol, "/called/around") == (451, {"why": "later"})
 
 
+FORWARDED = MIDDLEWARE["forwardedPort"]
+
+
+# Some proxies write a visitor's address with its port. REMOTE_ADDR holds one too where the
+# server takes it from such a header, as uvicorn before 0.45 does behind a proxy it trusts.
+@pytest.mark.parametrize("through", ["xff", "default"])
+@pytest.mark.parametrize("case", FORWARDED["cases"], ids=lambda c: c["name"])
+def test_an_address_that_arrives_with_its_port_is_refused(
+    case: dict[str, str], through: str
+) -> None:
+    served = serving(PAID)
+    handed: list[str | None] = []
+    options: dict[str, Any] = {
+        "client": served,
+        "block_condition": FORWARDED["condition"],
+        "on_blocked": lambda request, found: handed.append(found.ip),
+    }
+    if through == "xff":
+        options["ip_selector"] = xff_ip_selector()
+        response = call({"X-Forwarded-For": case["address"]}, **options).get("/")
+    else:
+        response = call(**options).get("/", REMOTE_ADDR=case["address"])
+
+    assert response.status_code == 403
+    assert served.asked == [case["asked"]]
+    assert handed == [case["asked"]]
+
+
 def readme_check() -> Any:
     """The README's own check of a forged crawler the verdict rule cannot see."""
     [block] = [
