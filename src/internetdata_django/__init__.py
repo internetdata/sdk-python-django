@@ -120,7 +120,8 @@ def block_if(
     middleware's own condition reports it. A condition that constrains nothing is
     refused when the decorator is applied.
 
-    ``on_blocked`` may be ``async def``, on a sync view too.
+    ``on_blocked`` may be ``async def``, on a sync view too. Called from async code, such a
+    view hands back a refusal to return or await: ``on_blocked`` runs then.
 
     A request ``skip`` claimed carries no answer and reaches the view, and so does one
     whose lookup failed unless you set ``fail_closed``. A request the middleware never
@@ -240,12 +241,30 @@ class _Refusal(HttpResponse):  # type: ignore[misc]  # Django ships no types
             b'{"error": "access denied"}', status=403, content_type="application/json"
         )
         self._answer = answer
+        # What Django's decorators and a process_template_response hook expect of a response
+        # that has a render method.
+        self.context_data: dict[str, Any] = {}
+        self.template_name = None
+        self._callbacks: list[Callable[[Any], Any]] = []
 
     def __await__(self) -> Generator[Any, None, Any]:
         return _resolved(self._answer).__await__()
 
+    def add_post_render_callback(self, callback: Callable[[Any], Any]) -> None:
+        self._callbacks.append(callback)
+
     def render(self) -> Any:
-        return _finished(self._answer)
+        response = _finished(self._answer)
+        # on_blocked's own template response, which Django renders only once: this one.
+        if callable(getattr(response, "render", None)):
+            response = response.render()
+        # What the view set on this one before Django got to it.
+        for name, value in self.headers.items():
+            response.headers.setdefault(name, value)
+        response.cookies.update(self.cookies)
+        for callback in self._callbacks:
+            response = callback(response) or response
+        return response
 
 
 class InternetDataMiddleware:

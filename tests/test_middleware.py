@@ -40,10 +40,14 @@ django.setup()
 from django.core.exceptions import ImproperlyConfigured
 from django.core.wsgi import get_wsgi_application
 from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.template import engines
+from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory, override_settings
 from django.urls import path
 from django.utils.decorators import method_decorator
+from django.utils.deprecation import MiddlewareMixin
 from django.views import View
+from django.views.decorators.csrf import csrf_protect
 from internetdata import InternetData
 
 from internetdata_django import (
@@ -1632,3 +1636,77 @@ def test_the_readmes_check_refuses_a_forged_crawler_past_the_fourth_agent(
         assert [visit(crawler(n)) for n in range(1, 7)] == [status] * 6
         assert visit("Mozilla/5.0") == 200, "a browser claims no crawler"
         assert visit(crawler(1), "127.0.0.1") == 200, "a private address is answered locally"
+
+
+# What an async view, its decorators and Django's own hooks do with the refusal it hands back
+# before the async on_blocked has run.
+def _template_refusal(request: HttpRequest, found: Any) -> Any:
+    async def later() -> TemplateResponse:
+        template = engines["django"].from_string("refused {{ why }}")
+        return TemplateResponse(request, template, {"why": found.ip}, status=451)
+
+    return later()
+
+
+class AddsContext(MiddlewareMixin):  # type: ignore[misc]
+    def process_template_response(self, request: HttpRequest, response: Any) -> Any:
+        response.context_data = {**(response.context_data or {}), "site": "here"}
+        response.context_data["more"] = 1
+        return response
+
+
+TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates"}]
+_gate_later = block_if(EMBARGO, on_blocked=refuse_later)
+_gate_template = block_if(EMBARGO, on_blocked=_template_refusal)
+
+
+async def _marks_it(request: HttpRequest) -> HttpResponse:
+    response: HttpResponse = _gate_later(_sync_view)(request)
+    response["X-Marked"] = "yes"
+    response.set_cookie("seen", "1")
+    return response
+
+
+async def _returns_the_template(request: HttpRequest) -> HttpResponse:
+    return _gate_template(_sync_view)(request)  # type: ignore[no-any-return]
+
+
+urlpatterns.append(path("deferred/marked", _marks_it))
+urlpatterns.append(path("deferred/template", _returns_the_template))
+urlpatterns.append(path("deferred/template-direct", _gate_template(_sync_view)))
+if django.VERSION >= (5, 0):
+    # Django's decorators take an async view from 5.0.
+    urlpatterns.append(path("deferred/decorated", csrf_protect(_marks_it)))
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+def test_what_an_async_view_sets_on_a_refusal_is_on_the_answer(protocol: str) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    urls = ["/deferred/marked"]
+    if django.VERSION >= (5, 0):
+        urls.append("/deferred/decorated")
+    for url in urls:
+        client: Any = Client() if protocol == "wsgi" else AsyncClient()
+        response = client.get(url)
+        if protocol == "asgi":
+            response = asyncio.run(response)
+        assert (response.status_code, response["X-Marked"]) == (451, "yes"), url
+        assert response.cookies["seen"].value == "1", url
+        assert json.loads(response.content) == {"why": "later"}
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+@pytest.mark.parametrize("url", ["/deferred/template", "/deferred/template-direct"])
+def test_an_async_on_blocked_may_answer_with_a_template_response(
+    protocol: str, url: str
+) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    middleware = [*settings.MIDDLEWARE, f"{__name__}.AddsContext"]
+    with override_settings(TEMPLATES=TEMPLATES, MIDDLEWARE=middleware):
+        client: Any = Client() if protocol == "wsgi" else AsyncClient()
+        response = client.get(url)
+        if protocol == "asgi":
+            response = asyncio.run(response)
+
+    assert response.status_code == 451
+    assert response.content == f"refused {PUBLIC_IP}".encode()
