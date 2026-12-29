@@ -8,6 +8,7 @@ a public address, through a selector.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import json
 import logging
@@ -21,6 +22,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 import django
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.conf import settings
 
 settings.configure(
@@ -1462,3 +1464,108 @@ def test_an_async_on_blocked_answers_where_the_method_is_not_known_to_be_awaited
 ) -> None:
     settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
     assert _through(protocol, f"/later/{name}/hidden") == ASYNC_REFUSALS[name][1]
+
+
+# An async view may call a sync view that block_if guards, or a helper of its own, directly or
+# through sync_to_async. It gets no awaitable back from such a call for a visitor who passes,
+# so it must get none for one who is refused.
+async def _calls_it(request: HttpRequest, guarded_view: Any) -> HttpResponse:
+    return guarded_view(request)  # type: ignore[no-any-return]
+
+
+async def _sends_it_to_a_thread(request: HttpRequest, guarded_view: Any) -> HttpResponse:
+    return await sync_to_async(guarded_view)(request)  # type: ignore[no-any-return]
+
+
+def _calling(how: Any, gate: Any) -> Any:
+    guarded_view = gate(_sync_view)
+
+    async def outer(request: HttpRequest) -> HttpResponse:
+        return await how(request, guarded_view)  # type: ignore[no-any-return]
+
+    return outer
+
+
+def _calling_from_a_class(gate: Any) -> Any:
+    class _Outer(View):
+        @method_decorator(gate)
+        def helper(self, request: HttpRequest) -> HttpResponse:
+            return view(request)
+
+        async def get(self, request: HttpRequest) -> HttpResponse:
+            return self.helper(request)  # type: ignore[no-any-return]
+
+    return _Outer.as_view()
+
+
+for _name, (_refuser, _) in ASYNC_REFUSALS.items():
+    _gate = block_if(EMBARGO, on_blocked=_refuser)
+    urlpatterns += [
+        path(f"called/{_name}/directly", _calling(_calls_it, _gate)),
+        path(f"called/{_name}/in-a-thread", _calling(_sends_it_to_a_thread, _gate)),
+        path(f"called/{_name}/from-a-method", _calling_from_a_class(_gate)),
+    ]
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+@pytest.mark.parametrize("how", ["directly", "in-a-thread", "from-a-method"])
+def test_an_async_on_blocked_answers_where_an_async_view_calls_a_sync_one(
+    protocol: str, name: str, how: str
+) -> None:
+    url = f"/called/{name}/{how}"
+    NOTED.clear()
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    assert _through(protocol, url) == ASYNC_REFUSALS[name][1]
+    if name == "returns-nothing":
+        assert NOTED == [PUBLIC_IP], "on_blocked was still asked"
+
+    settings.INTERNETDATA = {"client": serving(ELSEWHERE), "ip_selector": fixed_ip}
+    status, body = _through(protocol, url)
+    assert (status, body["country"]) == (200, "FR")
+
+
+LOCALE: contextvars.ContextVar[str] = contextvars.ContextVar("LOCALE", default="unset")
+
+
+async def refuse_in_the_requests_context(request: HttpRequest, found: Any) -> HttpResponse:
+    await asyncio.sleep(0)
+    return JsonResponse({"why": LOCALE.get()}, status=451)
+
+
+def test_an_on_blocked_an_async_view_reaches_directly_runs_in_the_requests_context() -> None:
+    guarded_view = block_if(EMBARGO, on_blocked=refuse_in_the_requests_context)(_sync_view)
+
+    async def outer(request: HttpRequest) -> HttpResponse:
+        LOCALE.set("de")
+        return guarded_view(request)  # type: ignore[no-any-return]
+
+    urlpatterns.append(path("called/context", outer))
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    assert _through("asgi", "/called/context") == (451, {"why": "de"})
+
+
+def _around(as_view: Any) -> Any:
+    """An async decorator around a class-based view, which awaits what the class hands it."""
+
+    async def wrapper(request: HttpRequest) -> HttpResponse:
+        return await as_view(request)  # type: ignore[no-any-return]
+
+    return wrapper
+
+
+@method_decorator(
+    [block_if(EMBARGO, on_blocked=refuse_later), _unwrapped],  # type: ignore[arg-type]
+    name="dispatch",
+)
+class _HiddenInside(_AsyncClass):
+    pass
+
+
+urlpatterns.append(path("called/around", _around(_HiddenInside.as_view())))
+
+
+@pytest.mark.parametrize("protocol", ["wsgi", "asgi"])
+def test_an_async_decorator_around_a_hidden_method_still_answers(protocol: str) -> None:
+    settings.INTERNETDATA = {"client": serving(FREE), "ip_selector": fixed_ip}
+    assert _through(protocol, "/called/around") == (451, {"why": "later"})

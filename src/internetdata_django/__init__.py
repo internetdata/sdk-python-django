@@ -14,7 +14,8 @@ only the parts that are genuinely Django-shaped.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Generator
 from functools import wraps
 from inspect import isawaitable
 from typing import Any, TypeVar
@@ -176,8 +177,8 @@ def block_if(
                 return view(request, *args, **kwargs)
             if awaited:
                 return _resolved(refused)
-            if isawaitable(refused) and _answers_an_async_view(request):
-                return refused
+            if isawaitable(refused) and (_in_event_loop() or _answers_an_async_view(request)):
+                return _Refusal(refused)
             return _finished(refused)
 
         return guarded  # type: ignore[return-value]
@@ -211,11 +212,37 @@ def _finished(response: Any) -> Any:
     return async_to_sync(_resolved)(response) if isawaitable(response) else response
 
 
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 def _answers_an_async_view(request: HttpRequest) -> bool:
-    """Whether Django resolved this request to an async view, and so awaits what comes back:
-    from a sync method of one that ``_is_awaited`` does not know, too."""
+    """Whether Django resolved this request to an async view."""
     match = getattr(request, "resolver_match", None)
     return match is not None and iscoroutinefunction(match.func)
+
+
+class _Refusal(HttpResponse):  # type: ignore[misc]  # Django ships no types
+    """A refusal whose ``async def`` ``on_blocked`` has not run yet, for a sync view reached
+    from async code, where the caller may await what it gets back or return it as a response.
+    Awaiting it answers what ``on_blocked`` answers. So does returning it from a view: Django
+    calls ``render`` off the event loop, as it does a template response's."""
+
+    def __init__(self, answer: Awaitable[Any]) -> None:
+        super().__init__(
+            b'{"error": "access denied"}', status=403, content_type="application/json"
+        )
+        self._answer = answer
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        return _resolved(self._answer).__await__()
+
+    def render(self) -> Any:
+        return _finished(self._answer)
 
 
 class InternetDataMiddleware:
