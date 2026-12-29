@@ -177,7 +177,7 @@ def block_if(
                 return view(request, *args, **kwargs)
             if awaited:
                 return _resolved(refused)
-            if isawaitable(refused) and (_in_event_loop() or _answers_an_async_view(request)):
+            if isawaitable(refused) and (_in_event_loop() or _answers_an_async_class(request)):
                 return _Refusal(refused)
             return _finished(refused)
 
@@ -220,17 +220,20 @@ def _in_event_loop() -> bool:
     return True
 
 
-def _answers_an_async_view(request: HttpRequest) -> bool:
-    """Whether Django resolved this request to an async view."""
-    match = getattr(request, "resolver_match", None)
-    return match is not None and iscoroutinefunction(match.func)
+def _answers_an_async_class(request: HttpRequest) -> bool:
+    """Whether Django resolved this request to an async class-based view, and so awaits what
+    a sync method of it hands back, one ``_is_awaited`` does not know too. Under WSGI it
+    calls that method before the loop that awaits the answer is running."""
+    func = getattr(getattr(request, "resolver_match", None), "func", None)
+    return bool(getattr(getattr(func, "view_class", None), "view_is_async", False))
 
 
 class _Refusal(HttpResponse):  # type: ignore[misc]  # Django ships no types
-    """A refusal whose ``async def`` ``on_blocked`` has not run yet, for a sync view reached
-    from async code, where the caller may await what it gets back or return it as a response.
-    Awaiting it answers what ``on_blocked`` answers. So does returning it from a view: Django
-    calls ``render`` off the event loop, as it does a template response's."""
+    """A refusal whose ``async def`` ``on_blocked`` has not run yet, for a sync view called on
+    an event loop, or as a method of an async class-based view: the caller may await what it
+    gets back or return it as a response. Awaiting it answers what ``on_blocked`` answers. So
+    does returning it from a view: Django calls ``render`` off the loop, as it does a template
+    response's. Read before either, it is a plain 403."""
 
     def __init__(self, answer: Awaitable[Any]) -> None:
         super().__init__(
