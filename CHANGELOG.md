@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.17 - 2026-12-30
+
+### Fixes
+
+- Require internetdata 3.8.2: a negative depth or an @ past a base_url's host is refused ([`44affc7`](https://github.com/internetdata/sdk-python-django/commit/44affc7331706bb3b51a26fada079d1dc8ea836c))
+
 ## 2.0.16 - 2026-12-29
 
 ### Fixes
