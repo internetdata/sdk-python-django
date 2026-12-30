@@ -798,8 +798,8 @@ def test_an_answer_without_a_verdict_warns_once(monkeypatch: pytest.MonkeyPatch)
     assert len([w for w in warnings if "user_agent verdict" in w]) == 1, warnings
 
 
-# The README's middleware again, served a PUBLIC peer with a forged X-Forwarded-For: the
-# key must reach the API when it is set and no Authorization go out when it is not, and
+# The README's own settings block, run as written and served a PUBLIC peer with a forged
+# X-Forwarded-For: the key must reach the API when it is set and no Authorization go out when it is not, and
 # the socket address must be the one looked up. The test above is answered with no
 # request, so it passed with the key dropped. httpx's own transport answers for the API's
 # host alone, so nothing leaves the machine.
@@ -820,10 +820,13 @@ def test_the_readme_middleware_sends_its_key_for_a_public_peer(
         monkeypatch.delenv("INTERNETDATA_API_KEY", raising=False)
     else:
         monkeypatch.setenv("INTERNETDATA_API_KEY", key)
-    client = call(
-        {"X-Forwarded-For": "1.1.1.1"}, api_key=os.environ.get("INTERNETDATA_API_KEY")
-    )
-    response = client.get("/", REMOTE_ADDR=PUBLIC_IP)
+    readme = (pathlib.Path(__file__).parent.parent / "README.md").read_text()
+    [quickstart, *_] = re.findall(r"```python\n(.*?)```", readme, re.DOTALL)
+    names: dict[str, Any] = {}
+    exec(quickstart, names)  # noqa: S102 - our own README
+    with override_settings(MIDDLEWARE=names["MIDDLEWARE"], INTERNETDATA=names["INTERNETDATA"]):
+        client = Client(HTTP_X_FORWARDED_FOR="1.1.1.1")
+        response = client.get("/", REMOTE_ADDR=PUBLIC_IP)
     status, body = response.status_code, json.loads(response.content)
 
     assert status == 200

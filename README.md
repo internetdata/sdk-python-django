@@ -21,6 +21,8 @@ Add it to `MIDDLEWARE` and configure it with an `INTERNETDATA` dict:
 
 ```python
 # settings.py
+import os
+
 MIDDLEWARE = [
     # ...
     "internetdata_django.InternetDataMiddleware",
