@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 2.0.18 - 2027-01-01
+
+### Fixes
+
+- Require internetdata 3.8.3 to reject ambiguous base URLs at startup ([`f58bf36`](https://github.com/internetdata/sdk-python-django/commit/f58bf36d0a67c4c2956c5c4fe68a63e7dc8e4162))
+
 ## 2.0.17 - 2026-12-30
 
 ### Fixes
